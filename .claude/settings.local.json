@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(pkill -f \"node.*\\\\.bin/vite\")",
+      "Bash(pkill -f \"node.*\\\\.bin/tsx\")",
+      "Bash(pkill -f \"node.*\\\\.bin/concurrently\")"
+    ]
+  }
+}
