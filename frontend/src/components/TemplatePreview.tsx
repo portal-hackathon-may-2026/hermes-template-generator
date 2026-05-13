@@ -1,24 +1,26 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 interface Props {
   html: string;
 }
 
-const VANILLA_HEAD = `<meta charset="UTF-8">
+const PREVIEW_HEAD = `<meta charset="UTF-8">
 <link rel="stylesheet" href="https://assets.ubuntu.com/v1/vanilla_framework_version_4.51.0.min.css" />
-<style>body { margin: 1.5rem; }</style>`;
+<style>body { margin: 1.5rem; }</style>
+<script>(function(){function post(){parent.postMessage({type:"preview-height",value:document.documentElement.scrollHeight},"*");}window.addEventListener("load",post);new ResizeObserver(post).observe(document.documentElement);})();</script>`;
 
 function wrapInDocument(html: string): string {
   if (/<!doctype/i.test(html) || /<html/i.test(html)) {
     return html.includes("<head")
-      ? html.replace(/(<head[^>]*>)/i, `$1${VANILLA_HEAD}`)
-      : html.replace(/(<html[^>]*>)/i, `$1<head>${VANILLA_HEAD}</head>`);
+      ? html.replace(/(<head[^>]*>)/i, `$1${PREVIEW_HEAD}`)
+      : html.replace(/(<html[^>]*>)/i, `$1<head>${PREVIEW_HEAD}</head>`);
   }
-  return `<!DOCTYPE html><html><head>${VANILLA_HEAD}</head><body>${html}</body></html>`;
+  return `<!DOCTYPE html><html><head>${PREVIEW_HEAD}</head><body>${html}</body></html>`;
 }
 
 export function TemplatePreview({ html }: Props) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const [height, setHeight] = useState(120);
 
   useEffect(() => {
     const iframe = iframeRef.current;
@@ -29,21 +31,34 @@ export function TemplatePreview({ html }: Props) {
     if (html) {
       doc.write(wrapInDocument(html));
     } else {
-      doc.write(`<!DOCTYPE html><html><head>${VANILLA_HEAD}</head><body><p class="p-text--muted">Nothing to preview yet.</p></body></html>`);
+      doc.write(`<!DOCTYPE html><html><head>${PREVIEW_HEAD}</head><body><p class="p-text--muted">Nothing to preview yet.</p></body></html>`);
     }
     doc.close();
   }, [html]);
 
+  useEffect(() => {
+    const handler = (event: MessageEvent) => {
+      const iframe = iframeRef.current;
+      if (!iframe || event.source !== iframe.contentWindow) return;
+      const data = event.data as { type?: string; value?: number };
+      if (data?.type === "preview-height" && typeof data.value === "number") {
+        setHeight(data.value);
+      }
+    };
+    window.addEventListener("message", handler);
+    return () => window.removeEventListener("message", handler);
+  }, []);
+
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+    <div>
       <p className="p-muted-heading">Preview</p>
       <iframe
         ref={iframeRef}
         title="Template preview"
         style={{
-          flex: 1,
+          display: "block",
           width: "100%",
-          minHeight: "420px",
+          height: `${height}px`,
           border: "1px solid #d9d9d9",
           borderRadius: "2px",
           background: "#fff",
