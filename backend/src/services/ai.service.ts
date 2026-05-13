@@ -1,4 +1,21 @@
 import OpenAI from "openai";
+import juice from "juice";
+
+const BRAND_REFERENCE = `Canonical brand reference:
+- Brand colours: Ubuntu Orange #E95420, Canonical Aubergine #772953, Dark Aubergine #2C001E, Warm Grey #AEA79F, Cool Grey #333333
+- Font: Ubuntu (font-family: Ubuntu, 'Helvetica Neue', Helvetica, Arial, sans-serif)
+- CTA buttons: orange background #E95420, white text, border-radius 2px
+- Layout: max-width 600px centred, dark aubergine header, orange top-border accent`;
+
+const EMAIL_HTML_RULES = `HTML email rendering rules — these are not negotiable:
+- Inline styles ONLY. Every CSS rule must be a style="..." attribute on the element it applies to. Do NOT emit <style>, <link>, <script>, <form>, or <iframe> tags.
+- No CSS pseudo-classes (:hover, :focus), @media queries, or animations — they are stripped by most email clients.
+- Layout MUST use nested tables: an outer <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%"> wrapping an inner content <table> with width="600" and align="center". Do NOT use flexbox, grid, or div-based layout for structure. Spacing goes on <td> via padding; <div> is only for grouping content.
+- Set the Ubuntu font stack on every text-bearing element (h1, h2, p, td, a, span) — Outlook does not inherit fonts reliably. Avoid relying on border-radius or box-shadow for load-bearing visuals; they render flat in Outlook desktop.
+- CTA button pattern (use this shape, swapping href/colour/copy):
+  <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="#E95420" style="border-radius: 2px;"><a href="{{cta_url}}" style="display: inline-block; padding: 12px 24px; color: #ffffff; font-family: Ubuntu, 'Helvetica Neue', Helvetica, Arial, sans-serif; font-size: 15px; font-weight: 700; text-decoration: none;">{{cta_text}}</a></td></tr></table>
+- Max content width 600px. Header cell uses background #2C001E with a 4px solid #E95420 top border.
+- {{variable_name}} placeholders (snake_case, ascii) for every value the user should fill in.`;
 
 let _client: OpenAI | null = null;
 
@@ -59,13 +76,22 @@ export async function generateTemplate(
 ): Promise<TemplateResult> {
   const client = getClient();
   if (!client) return mockTemplate(prompt, format);
-  const systemPrompt = `You are a template generator. Given a user description, produce a reusable template in the requested format.
+
+  const isHtml = format === "html";
+  const systemPrompt = isHtml
+    ? `You generate HTML email templates for Canonical (the company behind Ubuntu).
+
+${BRAND_REFERENCE}
+
+${EMAIL_HTML_RULES}
+
+Output ONLY a valid JSON object, no markdown fences:
+{ "template": "<the full HTML email starting with <!doctype html>>", "variables": ["var1", "var2"] }
+
+"variables" lists every distinct {{variable}} you used, in order of first appearance.`
+    : `You are a template generator. Given a user description, produce a reusable template in ${format} format.
 - Use {{variable_name}} syntax for placeholders.
-- After the template, list all variable names you used.
-- Respond with valid JSON matching this schema:
-  { "template": "<the template string>", "variables": ["var1", "var2"] }
-- The template must be in ${format} format.
-- Do not include any text outside the JSON object.`;
+- Respond with ONLY a valid JSON object: { "template": "...", "variables": ["var1", "var2"] }.`;
 
   const response = await client.chat.completions.create({
     model: process.env.OPENROUTER_MODEL ?? "~moonshotai/kimi-latest",
@@ -79,8 +105,13 @@ export async function generateTemplate(
   const content = raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```\s*$/i, "").trim();
   const parsed = JSON.parse(content) as { template?: string; variables?: string[] };
 
+  let template = parsed.template ?? "";
+  if (isHtml && template) {
+    template = juice(template);
+  }
+
   return {
-    template: parsed.template ?? "",
+    template,
     variables: parsed.variables ?? [],
     format,
   };
@@ -119,14 +150,11 @@ export async function fixTemplate(
 
   const systemPrompt = `You rewrite HTML email templates to satisfy a specific quality criterion.
 
-Canonical brand reference:
-- Brand colours: Ubuntu Orange #E95420, Canonical Aubergine #772953, Dark Aubergine #2C001E, Warm Grey #AEA79F, Cool Grey #333333
-- Font: Ubuntu (font-family: Ubuntu, 'Helvetica Neue', Helvetica, Arial, sans-serif)
-- CTA buttons: orange background #E95420, white text, border-radius 2px
-- Layout: max-width 600px centred, dark aubergine header, orange top-border accent
+${BRAND_REFERENCE}
 
 Rules:
 - Make the minimum changes needed to satisfy the criterion. Preserve unrelated content, structure, and {{variable}} placeholders.
+- Keep styles inline on each element. Do NOT introduce <style>, <link>, or <script> tags, flexbox/grid layout, or CSS pseudo-classes (:hover, :focus).
 - Do not invent new copy unless the criterion explicitly requires it.
 - Output ONLY a valid JSON object, no markdown fences:
   { "template": "<the rewritten template>", "changes": "<1-2 sentences describing what you changed>" }`;
@@ -151,8 +179,11 @@ ${template}
   const json = raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```\s*$/i, "").trim();
   const parsed = JSON.parse(json) as { template?: string; changes?: string };
 
+  let fixed = parsed.template ?? template;
+  if (fixed) fixed = juice(fixed);
+
   return {
-    template: parsed.template ?? template,
+    template: fixed,
     changes: parsed.changes ?? "",
   };
 }
@@ -174,11 +205,7 @@ Status values:
 - "warn"  — partially satisfied or could be improved
 - "fail"  — criterion is not met at all
 
-Canonical brand reference:
-- Brand colours: Ubuntu Orange #E95420, Canonical Aubergine #772953, Dark Aubergine #2C001E, Warm Grey #AEA79F, Cool Grey #333333
-- Font: Ubuntu (font-family: Ubuntu, 'Helvetica Neue', Helvetica, Arial, sans-serif)
-- CTA buttons: orange background #E95420, white text, border-radius 2px
-- Layout: max-width 600px centred, dark aubergine header, orange top-border accent
+${BRAND_REFERENCE}
 
 Respond with ONLY a valid JSON object, no markdown fences:
 {
